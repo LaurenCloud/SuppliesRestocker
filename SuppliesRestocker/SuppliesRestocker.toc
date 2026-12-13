@@ -1,0 +1,17 @@
+## Interface: 16001
+## Title: Supplies Restocker
+## Notes: Restock consumables from the auction house with a shopping list for each character.
+## SavedVariablesPerCharacter: SuppliesRestockerDB
+## Version: 0.1.0
+## Author: Lauren
+## Category: Auction House
+## IconTexture: Interface\Icons\INV_Misc_Bag_10
+## X-License: MIT
+
+Libs/LibStub/LibStub.lua
+Libs/LibAHTab/LibAHTab.lua
+Catalog.lua
+Supplies.lua
+BagSpace.lua
+Market.lua
+Panel.lua
