@@ -1,6 +1,6 @@
 # Supplies Restocker
 
-## 0.1.1 (unreleased)
+## 0.1.1
 
 - The Keep slider now reaches both ends of the track. Set it all the way left to pause an item at zero.
 

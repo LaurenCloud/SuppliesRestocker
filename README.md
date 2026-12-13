@@ -1,6 +1,6 @@
-# Supplies Restocker
+![Supplies Restocker](artwork/SuppliesRestocker-banner.png)
 
-Keep your bags stocked for your next adventure in **World of Warcraft Forever**. Set a target for each consumable and the **Supplies** tab at the auction house calculates what you’re missing and how much it will cost.
+**Restock potions, food, and other consumables at the WoW Forever auction house.** Set how many to keep and buy only what you’re missing from the cheapest listings.
 
 [Download the latest release](https://github.com/LaurenCloud/SuppliesRestocker/releases/latest) | [Release notes](CHANGELOG.md) | [Report an issue](https://github.com/LaurenCloud/SuppliesRestocker/issues)
 

@@ -1,8 +1,8 @@
-# Supplies Restocker
+![Supplies Restocker](https://raw.githubusercontent.com/LaurenCloud/SuppliesRestocker/main/artwork/SuppliesRestocker-banner.png)
 
-Walk into the auction house with nine healing potions and leave with eleven more on the way. Set **Keep** to 20 once, and Supplies Restocker works out how many to buy each time you come back.
+**Restock potions, food, and other consumables at the WoW Forever auction house.** Set how many to keep and buy only what you’re missing from the cheapest listings.
 
-The **Supplies** tab puts your shopping list, bag counts, and current auction prices in one place. It works on its own in **WoW Forever** and shares the auction house with Auctionator if you use it.
+Set **Keep** to 20 healing potions. If you arrive with nine in your bags, the **Supplies** tab shows the cost of the remaining eleven. Click **Stock Up** to order all eleven. Supplies Restocker works on its own or alongside Auctionator.
 
 ![Supplies tab showing five Poached Sunscale Salmon needed to reach 25, two elixirs to restock, and a paused Mightfish row](https://raw.githubusercontent.com/LaurenCloud/SuppliesRestocker/main/artwork/SuppliesRestocker-supplies.png)
 
