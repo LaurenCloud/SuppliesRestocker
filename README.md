@@ -4,6 +4,8 @@ Keep your bags stocked for your next adventure in **World of Warcraft Forever**.
 
 [Download the latest release](https://github.com/LaurenCloud/SuppliesRestocker/releases/latest) | [Release notes](CHANGELOG.md) | [Report an issue](https://github.com/LaurenCloud/SuppliesRestocker/issues)
 
+![Supplies tab showing five Poached Sunscale Salmon needed to reach 25, two elixirs to restock, and a paused Mightfish row](artwork/SuppliesRestocker-supplies.png)
+
 ## Install
 
 Download the add-on ZIP attached to the release. Extract its **SuppliesRestocker** folder into `World of Warcraft/_forever_/Interface/AddOns/` and restart WoW. The file `SuppliesRestocker.toc` should sit directly inside that folder.

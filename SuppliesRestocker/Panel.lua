@@ -216,11 +216,14 @@ local function supplyRow(index)
     end)
     row.slider = CreateFrame("Slider", nil, row)
     row.slider:SetOrientation("HORIZONTAL")
-    row.slider:SetSize(108, 20)
-    row.slider:SetPoint("LEFT", 551, 0)
-    stripe(row.slider, 0, 8, 108, 4, 0.64)
+    -- WoW keeps the entire thumb inside the slider. Extend the frame so
+    -- the thumb's center travels the full length of the visible track.
+    local trackWidth, thumbSize = 108, 24
+    row.slider:SetSize(trackWidth + thumbSize, 20)
+    row.slider:SetPoint("LEFT", 551 - thumbSize / 2, 0)
+    row.track = stripe(row.slider, thumbSize / 2, 8, trackWidth, 4, 0.64)
     row.slider:SetThumbTexture("Interface\\Buttons\\UI-SliderBar-Button-Horizontal")
-    row.slider:GetThumbTexture():SetSize(24, 24)
+    row.slider:GetThumbTexture():SetSize(thumbSize, thumbSize)
     row.slider:SetValueStep(1)
     row.slider:SetObeyStepOnDrag(true)
     row.slider:SetScript("OnValueChanged", function(_, value)

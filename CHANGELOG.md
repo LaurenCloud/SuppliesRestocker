@@ -1,4 +1,10 @@
-# Supplies Restocker 0.1.0
+# Supplies Restocker
+
+## 0.1.1 (unreleased)
+
+- The Keep slider now reaches both ends of the track. Set it all the way left to pause an item at zero.
+
+## 0.1.0
 
 First release for WoW Forever. Download **SuppliesRestocker-0.1.0.zip** and extract the enclosed folder into `_forever_/Interface/AddOns/`.
 

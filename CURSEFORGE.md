@@ -4,6 +4,8 @@ Walk into the auction house with nine healing potions and leave with eleven more
 
 The **Supplies** tab puts your shopping list, bag counts, and current auction prices in one place. It works on its own in **WoW Forever** and shares the auction house with Auctionator if you use it.
 
+![Supplies tab showing five Poached Sunscale Salmon needed to reach 25, two elixirs to restock, and a paused Mightfish row](https://raw.githubusercontent.com/LaurenCloud/SuppliesRestocker/main/artwork/SuppliesRestocker-supplies.png)
+
  
 
 ## Pack for your next adventure
@@ -28,4 +30,4 @@ Open **Supplies** and click **Stock Up** once for each highlighted item type. On
 
  
 
-[Source code](https://github.com/LaurenCloud/SuppliesRestocker) | [Report an issue](https://github.com/LaurenCloud/SuppliesRestocker/issues)
+[Source code](https://github.com/LaurenCloud/SuppliesRestocker/tree/main/SuppliesRestocker) | [Report an issue](https://github.com/LaurenCloud/SuppliesRestocker/issues)
