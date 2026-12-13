@@ -1,10 +1,10 @@
-![Supplies Restocker](https://raw.githubusercontent.com/LaurenCloud/SuppliesRestocker/main/artwork/SuppliesRestocker-banner.png)
+![Supplies Restocker banner with a basket of potions and grilled fish against a painted teal background](https://raw.githubusercontent.com/LaurenCloud/SuppliesRestocker/main/artwork/SuppliesRestocker-banner.png)
+
+ 
 
 **Restock potions, food, and other consumables at the WoW Forever auction house.** Set how many to keep and buy only what you’re missing from the cheapest listings.
 
 Set **Keep** to 20 healing potions. If you arrive with nine in your bags, the **Supplies** tab shows the cost of the remaining eleven. Click **Stock Up** to order all eleven. Supplies Restocker works on its own or alongside Auctionator.
-
-![Supplies tab showing five Poached Sunscale Salmon needed to reach 25, two elixirs to restock, and a paused Mightfish row](https://raw.githubusercontent.com/LaurenCloud/SuppliesRestocker/main/artwork/SuppliesRestocker-supplies.png)
 
  
 
@@ -13,6 +13,12 @@ Set **Keep** to 20 healing potions. If you arrive with nine in your bags, the **
 • **Build a list for each character.** Search for an item by name and click it to add it. Start with potions, food, drinks, and elixirs, or replace the whole list.
 
 • **Set a target.** Drag the slider or type a quantity. Each item shows its stack size. Set the target to zero to pause it.
+
+ 
+
+![The Supplies tab highlights Poached Sunscale Salmon for the first of three purchases. Bags shows 20, Keep is set to 25, and Need shows 5.](https://raw.githubusercontent.com/LaurenCloud/SuppliesRestocker/main/artwork/SuppliesRestocker-supplies.png)
+
+ 
 
 • **See what you can buy.** The list shows what’s in your bags, what you’ve ordered, and what you still need. If only three of ten are available, **Need** shows **3/10** and **Cost** shows the price for three.
 
