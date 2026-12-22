@@ -1,20 +1,59 @@
 local _, SuppliesRestocker = ...
 local inventory
 local pendingItems = {}
+local stackLimits = {}
+-- Known Forever stack sizes keep common supplies editable while item data loads.
+-- A size reported by the client always takes precedence.
+local fallbackStackLimits = {[3928] = 5, [6149] = 5, [13932] = 20, [1645] = 20, [3391] = 20, [8951] = 20}
 
-function SuppliesRestocker.StackLimit(itemID)
+local function readStackLimit(itemID)
     local limit = C_Item.GetItemMaxStackSizeByID(itemID)
-    if limit and limit > 0 then return limit end
-    if pendingItems[itemID] == nil then
-        pendingItems[itemID] = true
-        C_Item.RequestLoadItemDataByID(itemID)
+    if not limit or limit <= 0 then
+        local _, _, _, _, _, _, _, itemLimit = C_Item.GetItemInfo(itemID)
+        limit = itemLimit
     end
+    if not limit or limit <= 0 then return end
+    stackLimits[itemID] = limit
+    pendingItems[itemID] = nil
+    return limit
 end
 
-function SuppliesRestocker.ItemLoaded(itemID)
-    if not pendingItems[itemID] then return end
-    pendingItems[itemID] = false
-    if SuppliesRestocker.Visible() then SuppliesRestocker.Render() end
+-- A load event can arrive before the stack size is readable, or never arrive.
+-- Recheck only unresolved items, without starting another auction search.
+local function requestStackLimit(itemID, request, delay)
+    C_Item.RequestLoadItemDataByID(itemID)
+    C_Timer.After(delay, function()
+        if pendingItems[itemID] ~= request then return end
+        if readStackLimit(itemID) then
+            SuppliesRestocker.Recalculate()
+        elseif delay < 2 then
+            requestStackLimit(itemID, request, delay * 2)
+        else
+            request.finished = true
+        end
+    end)
+end
+
+function SuppliesRestocker.StackLimit(itemID)
+    if stackLimits[itemID] then return stackLimits[itemID] end
+    local request = pendingItems[itemID]
+    if not request or request.finished then
+        local limit = readStackLimit(itemID)
+        if limit then return limit end
+    end
+    if not request then
+        pendingItems[itemID] = {}
+        requestStackLimit(itemID, pendingItems[itemID], 0.25)
+    end
+    return fallbackStackLimits[itemID]
+end
+
+function SuppliesRestocker.ItemLoaded(itemID, success)
+    if pendingItems[itemID] and success ~= false and readStackLimit(itemID) then SuppliesRestocker.Recalculate() end
+end
+
+function SuppliesRestocker.CancelStackRequests()
+    pendingItems = {}
 end
 
 -- A slider drag can redraw the list many times between bag changes.
@@ -35,15 +74,25 @@ local function scanBags()
         end
         for slot = 1, C_Container.GetContainerNumSlots(bag) do
             local item = C_Container.GetContainerItemInfo(bag, slot)
-            if item and item.itemID and not item.isBound then
-                local stacks = bags.stacks[item.itemID] or {count = 0, units = 0}
-                stacks.count = stacks.count + 1
-                stacks.units = stacks.units + item.stackCount
+            if item and item.itemID then
+                -- Any carried copy can supply a tooltip. Only unbound copies
+                -- can share a stack with an incoming auction purchase.
+                local stacks = bags.stacks[item.itemID] or {count = 0, units = 0, bag = bag, slot = slot}
+                if not item.isBound then
+                    stacks.count = stacks.count + 1
+                    stacks.units = stacks.units + item.stackCount
+                end
                 bags.stacks[item.itemID] = stacks
             end
         end
     end
     return bags
+end
+
+function SuppliesRestocker.BagLocation(itemID)
+    inventory = inventory or scanBags()
+    local stacks = inventory.stacks[itemID]
+    if stacks then return stacks.bag, stacks.slot end
 end
 
 -- Check each subset of specialty bags. Stacks that cannot go into any

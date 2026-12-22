@@ -1,18 +1,18 @@
 local addonName, SuppliesRestocker = ...
 local auctionHouse = C_AuctionHouse
 local cheapestFirst = {{sortOrder = Enum.AuctionHouseSortOrder.Price, reverseSort = false}}
-local current, unavailable = nil, {}
+local current, snapshot, totalCost
+local snapshotLifetime = 10 * 60
 local completedOrders = 0
 local priceTolerance = 20
 SuppliesRestocker.results = {}
 SuppliesRestocker.status = ""
 SuppliesRestocker.orders = {}
-SuppliesRestocker.estimate = ""
 
 local function clearOrders()
     SuppliesRestocker.orders = {}
-    SuppliesRestocker.estimate = ""
-    unavailable = {}
+    totalCost = nil
+    snapshot = nil
     completedOrders = 0
 end
 
@@ -29,13 +29,14 @@ function SuppliesRestocker.Progress()
 end
 
 function SuppliesRestocker.Unavailable(itemID)
-    return unavailable[itemID]
+    local levels = snapshot and snapshot.listings[itemID]
+    return levels and #levels == 0
 end
 
 -- Price discovery visits every item. Only point at the order the player can
 -- act on, and keep it selected until the purchase has a matching receipt.
 function SuppliesRestocker.ActiveSupply()
-    if current and (SuppliesRestocker.Ready() or SuppliesRestocker.Busy() or current.phase == "waiting" or current.refreshingNext) then
+    if current and (SuppliesRestocker.Ready() or SuppliesRestocker.Busy() or current.phase == "waiting") then
         return current.supply
     end
 end
@@ -193,13 +194,83 @@ local function browsePage(request, results)
     end
 end
 
-local nextSupply
-
-local function markUnavailable(request)
-    SuppliesRestocker.orders[request.supply.itemID] = nil
-    unavailable[request.supply.itemID] = true
-    nextSupply(request.refreshingNext)
+-- Only price the units missing now. The stored tiers cover the entire list,
+-- independently of the targets or bag counts at the time of the scan.
+local function priceOrder(supply, levels, missing)
+    local quantity, total = 0, 0
+    for _, level in ipairs(levels) do
+        local amount = math.min(missing - quantity, level.quantity)
+        quantity = quantity + amount
+        total = total + level.unitPrice * amount
+        if quantity == missing then break end
+    end
+    if quantity == 0 then return end
+    return {
+        supply = supply, missing = missing, quantity = quantity, partial = quantity < missing,
+        displayedCost = total, maximum = total + math.floor(total * priceTolerance / 100),
+    }
 end
+
+-- Typing and dragging preview the footer total without changing the order or its limit.
+function SuppliesRestocker.TotalCost(supply, previewTarget)
+    if not totalCost or not supply then return totalCost end
+    local delivery = SuppliesRestockerDB.mail[supply.itemID]
+    if delivery and delivery.unconfirmed then return totalCost end
+    local _, _, missing = SuppliesRestocker.Counts(supply, previewTarget)
+    local order = SuppliesRestocker.orders[supply.itemID]
+    local preview = missing > 0 and priceOrder(supply, snapshot.listings[supply.itemID], missing)
+    return totalCost - (order and order.displayedCost or 0) + (preview and preview.displayedCost or 0)
+end
+
+-- Recalculate locally on target changes, bag changes and receipts. This path
+-- cannot start a scan, even if the snapshot ages past ten minutes while open.
+function SuppliesRestocker.Recalculate()
+    if not snapshot or SuppliesRestocker.Busy() or (current and current.phase == "opening") or not SuppliesRestocker.Visible() then
+        SuppliesRestocker.Render()
+        return
+    end
+    local short, cost, remainingOrders = 0, 0, 0
+    local uncertain, firstOrder
+    SuppliesRestocker.orders = {}
+    for _, supply in ipairs(SuppliesRestockerDB.supplies) do
+        local itemID = supply.itemID
+        local delivery = SuppliesRestockerDB.mail[itemID]
+        local missing = SuppliesRestocker.Missing(supply)
+        if delivery and delivery.unconfirmed then
+            uncertain = true
+        elseif missing > 0 then
+            short = short + 1
+            local levels = snapshot.listings[itemID]
+            local order = levels and priceOrder(supply, levels, missing)
+            if order then
+                SuppliesRestocker.orders[itemID] = order
+                firstOrder = firstOrder or order
+                cost = cost + order.displayedCost
+                remainingOrders = remainingOrders + 1
+            end
+        end
+    end
+    if current and current.scanning then
+        SuppliesRestocker.Render()
+        return
+    end
+    current = nil
+    totalCost = cost
+    if firstOrder then
+        firstOrder.remainingOrders = remainingOrders
+        changePhase(firstOrder, "ready", "")
+    elseif #SuppliesRestockerDB.supplies == 0 then
+        status("Find an item to start your supply list.")
+    elseif uncertain then
+        status("Check your mail for orders marked ?. Right-click the mailbox icon to correct the count.")
+    elseif short > 0 then
+        status(string.format("%d %s unavailable. Click Stock Up to check again.", short, short == 1 and "item" or "items"))
+    else
+        status("")
+    end
+end
+
+local scanNext
 
 local function search(request)
     whenAvailable(request, function()
@@ -209,7 +280,8 @@ local function search(request)
                 if current == request and request.phase == "loading" then search(request) end
             end)
         elseif not info.isCommodity then
-            markUnavailable(request)
+            snapshot.listings[request.supply.itemID] = {}
+            scanNext()
         else
             changePhase(request, "searching", "Checking " .. request.supply.name .. "…")
             auctionHouse.SendSearchQuery(request.key, cheapestFirst, false)
@@ -217,157 +289,55 @@ local function search(request)
     end)
 end
 
--- The final search results can arrive before the auction house accepts a
--- purchase. Only enable the button here. A fresh click starts each order.
-local function prepareClick(order)
-    if auctionHouse.IsThrottledMessageSystemReady() then
-        changePhase(order, "ready", "")
-    else
-        changePhase(order, "waiting", "")
-        whenAvailable(order, function() changePhase(order, "ready", "") end)
-    end
-end
-
-nextSupply = function(refreshNext)
-    current = nil
-    SuppliesRestocker.estimate = ""
-    if not SuppliesRestocker.Visible() then
-        SuppliesRestocker.Render()
-        return
-    end
-    local short = 0
-    local uncertain = false
-    local firstOrder
-    local cost, remainingOrders = 0, 0
+scanNext = function()
     for _, supply in ipairs(SuppliesRestockerDB.supplies) do
-        local delivery = SuppliesRestockerDB.mail[supply.itemID]
-        local missing = SuppliesRestocker.Missing(supply)
-        if delivery and delivery.unconfirmed then
-            uncertain = true
-        elseif missing > 0 then
-            short = short + 1
-            local order = SuppliesRestocker.orders[supply.itemID]
-            if order and order.missing == missing then
-                firstOrder = firstOrder or order
-                cost = cost + order.displayedCost
-                remainingOrders = remainingOrders + 1
-            elseif not unavailable[supply.itemID] then
-                local request = {supply = supply, key = auctionHouse.MakeItemKey(supply.itemID)}
-                changePhase(request, "loading", "Checking " .. supply.name .. "…")
-                search(request)
-                return
-            end
-        end
-    end
-    if firstOrder then
-        -- The opening scan already priced this row. Only refresh the next
-        -- order after a purchase receipt. Each click still gets a live quote.
-        if refreshNext then
-            SuppliesRestocker.orders[firstOrder.supply.itemID] = nil
-            local request = {supply = firstOrder.supply, key = firstOrder.key, refreshingNext = true}
-            changePhase(request, "loading", "Refreshing " .. firstOrder.supply.name .. "…")
+        if not snapshot.listings[supply.itemID] then
+            local request = {scanning = true, supply = supply, key = auctionHouse.MakeItemKey(supply.itemID)}
+            changePhase(request, "loading", "Checking " .. supply.name .. "…")
+            SuppliesRestocker.Recalculate()
             search(request)
             return
         end
-        SuppliesRestocker.estimate = "Total " .. C_CurrencyInfo.GetCoinTextureString(cost)
-        firstOrder.remainingOrders = remainingOrders
-        prepareClick(firstOrder)
-    elseif #SuppliesRestockerDB.supplies == 0 then
-        status("Find an item to start your supply list.")
-    elseif uncertain then
-        status("Check auction mail for orders marked ?. Right-click an incorrect Ordered count to reset it.")
-    elseif short > 0 then
-        status(string.format("%d %s unavailable. Click Stock Up to check again.", short, short == 1 and "item" or "items"))
-    else
-        status("")
     end
+    -- Publish only complete scans. Adding one item must not extend the
+    -- lifetime of prices copied from a previous scan.
+    snapshot.scannedAt = snapshot.scannedAt or GetServerTime()
+    SuppliesRestockerDB.marketSnapshot = snapshot
+    current = nil
+    SuppliesRestocker.Recalculate()
 end
 
-function SuppliesRestocker.Prepare()
-    if SuppliesRestocker.Busy() then return end
+function SuppliesRestocker.Prepare(forceScan)
+    if SuppliesRestocker.Busy() or not SuppliesRestocker.Visible() then return end
     clearOrders()
-    nextSupply()
-end
-
--- Reuse the eligible price tiers from this visit, including tiers beyond the
--- original target. A partial page can only price quantities it actually covers.
-local function priceOrder(order, missing)
-    local quantity, total = 0, 0
-    for _, level in ipairs(order.levels) do
-        local amount = math.min(missing - quantity, level.quantity)
-        quantity = quantity + amount
-        total = total + level.unitPrice * amount
-        if quantity == missing then break end
-    end
-    if quantity < missing and not order.complete then return false end
-    order.quantity, order.displayedCost, order.missing = quantity, total, missing
-    -- Apply the allowance once to the entire row and round down to whole copper.
-    order.maximum = total + math.floor(total * priceTolerance / 100)
-    order.partial = quantity < missing
-    return true
-end
-
-local function scheduleUpdate()
-    local request = {phase = "editing"}
-    current = request
-    SuppliesRestocker.estimate = ""
-    status("Updating targets…")
-    C_Timer.After(0.45, function()
-        if current == request then nextSupply() end
-    end)
-end
-
-function SuppliesRestocker.Changed()
-    if SuppliesRestocker.Busy() then return end
-    clearOrders()
-    scheduleUpdate()
-end
-
-function SuppliesRestocker.TargetChanged(supply)
-    if SuppliesRestocker.Busy() then return end
-    local itemID = supply.itemID
-    local order = SuppliesRestocker.orders[itemID]
-    local missing = SuppliesRestocker.Missing(supply)
-    local priced = order and priceOrder(order, missing)
-    if not priced then unavailable[itemID] = nil end
-
-    -- A search in progress reads the latest target when its results arrive.
-    if current and (current.phase == "loading" or current.phase == "searching" or current.phase == "more") then
-        SuppliesRestocker.Render()
-        return
-    end
-
-    -- Wait for the drag to settle if we need deeper listings or the
-    -- player is changing the next purchase.
-    local active = SuppliesRestocker.ActiveSupply()
-    if active and priced and (missing > 0 or active ~= supply) then
-        nextSupply()
-    else
-        scheduleUpdate()
-    end
-end
-
-function SuppliesRestocker.BagsChanged()
-    if SuppliesRestocker.Ready() then
+    snapshot = {listings = {}}
+    local saved = SuppliesRestockerDB.marketSnapshot
+    local age = saved and saved.listings and saved.scannedAt and GetServerTime() - saved.scannedAt
+    if not forceScan and age and age >= 0 and age <= snapshotLifetime then
         for _, supply in ipairs(SuppliesRestockerDB.supplies) do
-            local order = SuppliesRestocker.orders[supply.itemID]
-            local delivery = SuppliesRestockerDB.mail[supply.itemID]
-            if not (delivery and delivery.unconfirmed) and not unavailable[supply.itemID] and SuppliesRestocker.Missing(supply) ~= (order and order.missing or 0) then
-                SuppliesRestocker.Changed()
-                return
+            local levels = saved.listings[supply.itemID]
+            if levels then
+                snapshot.listings[supply.itemID] = levels
+                snapshot.scannedAt = saved.scannedAt
             end
         end
     end
-    SuppliesRestocker.Render()
+    scanNext()
 end
 
 local function readOffers(request)
-    local supply = request.supply
-    local itemID = supply.itemID
-    local missing = SuppliesRestocker.Missing(supply)
-    if missing == 0 then nextSupply(request.refreshingNext) return end
-    request.levels = {}
-    -- The native buy search groups sellers at each price, including our own units.
+    local itemID = request.supply.itemID
+    -- Results accumulate across pages. Read the final set once, including
+    -- the tiers needed if a stocked or paused item is raised later.
+    if not auctionHouse.HasFullCommoditySearchResults(itemID) then
+        changePhase(request, "more", "Reading more listings for " .. request.supply.name .. "…")
+        whenAvailable(request, function()
+            changePhase(request, "searching", SuppliesRestocker.status)
+            auctionHouse.RequestMoreCommoditySearchResults(itemID)
+        end)
+        return
+    end
+    local levels = {}
     for index = 1, auctionHouse.GetNumCommoditySearchResults(itemID) do
         local offer = auctionHouse.GetCommoditySearchResultInfo(itemID, index)
         if not offer or offer.itemID ~= itemID then
@@ -378,22 +348,26 @@ local function readOffers(request)
         if not offer.containsAccountItem and (not offer.containsOwnerItem or owned > 0) and offer.unitPrice > 0 then
             local available = offer.quantity - owned
             if available > 0 then
-                table.insert(request.levels, {quantity = available, unitPrice = offer.unitPrice})
+                table.insert(levels, {quantity = available, unitPrice = offer.unitPrice})
             end
         end
     end
-    request.complete = auctionHouse.HasFullCommoditySearchResults(itemID)
-    if not priceOrder(request, missing) then
-        changePhase(request, "more", "Reading more listings for " .. supply.name .. "…")
-        whenAvailable(request, function()
-            changePhase(request, "searching", SuppliesRestocker.status)
-            auctionHouse.RequestMoreCommoditySearchResults(itemID)
-        end)
-    elseif request.quantity == 0 then
-        markUnavailable(request)
-    else
-        SuppliesRestocker.orders[itemID] = request
-        nextSupply()
+    snapshot.listings[itemID] = levels
+    scanNext()
+end
+
+-- Deduct confirmed purchases once, cheapest first. A subsequent increase
+-- must not count those same units as available at the auction house again.
+local function consumeListings(itemID, quantity)
+    local saved = SuppliesRestockerDB.marketSnapshot
+    local levels = saved and saved.listings[itemID]
+    if not levels then return end
+    while quantity > 0 and levels[1] do
+        local level = levels[1]
+        local taken = math.min(level.quantity, quantity)
+        level.quantity = level.quantity - taken
+        quantity = quantity - taken
+        if level.quantity == 0 then table.remove(levels, 1) end
     end
 end
 
@@ -418,7 +392,16 @@ end
 -- Only a real click calls StartCommoditiesPurchase. No timer or receipt starts the next purchase.
 function SuppliesRestocker.Click()
     if SuppliesRestocker.Busy() or SuppliesRestocker.Checking() then return end
-    if not SuppliesRestocker.Ready() then SuppliesRestocker.Prepare() return end
+    if not SuppliesRestocker.Ready() then
+        for _, supply in ipairs(SuppliesRestockerDB.supplies) do
+            local delivery = SuppliesRestockerDB.mail[supply.itemID]
+            if SuppliesRestocker.Missing(supply) > 0 and not (delivery and delivery.unconfirmed) then
+                SuppliesRestocker.Prepare(true)
+                return
+            end
+        end
+        return
+    end
     local order = current
     if not validOrder(order, order.displayedCost) then
         stop("Check your gold, bag quantities and combat status. Nothing purchased.")
@@ -454,7 +437,6 @@ end
 local function awaitReceipt(order)
     SuppliesRestocker.Hold(order)
     SuppliesRestocker.orders[order.supply.itemID] = nil
-    SuppliesRestocker.estimate = ""
     order.attempt.outcome = "Submitted"
     changePhase(order, "submitted", "Waiting for a receipt for " .. order.supply.name .. "…")
 end
@@ -503,6 +485,7 @@ function SuppliesRestocker.MarketEvent(event, first, second)
     end
     if event == "COMMODITY_PURCHASED" then
         if not SuppliesRestocker.Receipt(first, second, false) then return end
+        consumeListings(first, second)
         local attempt = SuppliesRestockerDB.lastAttempt
         if attempt and attempt.itemID == first and attempt.quantity == second then
             attempt.outcome = "Purchased"
@@ -513,11 +496,11 @@ function SuppliesRestocker.MarketEvent(event, first, second)
         end
         if request and request.phase == "submitted" and request.supply.itemID == first and request.quantity == second then
             completedOrders = completedOrders + 1
-            if request.partial then unavailable[first] = true end
-            nextSupply(true)
+            current = nil
+            SuppliesRestocker.Recalculate()
             if request.native then SuppliesRestocker.ReturnFromNative(request) end
         else
-            SuppliesRestocker.Render()
+            SuppliesRestocker.Recalculate()
         end
         return
     end

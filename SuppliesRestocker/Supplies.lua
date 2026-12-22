@@ -1,19 +1,9 @@
 local _, SuppliesRestocker = ...
+SuppliesRestocker.maximumStacks = 6
 
--- A fresh list gets the same six staples on first use. An emptied list stays empty.
 function SuppliesRestocker.Initialize()
     if not SuppliesRestockerDB then
-        SuppliesRestockerDB = {
-            supplies = {
-                {itemID = 3928, name = "Superior Healing Potion", target = 20},
-                {itemID = 6149, name = "Greater Mana Potion", target = 20},
-                {itemID = 13932, name = "Poached Sunscale Salmon", target = 20},
-                {itemID = 1645, name = "Moonberry Juice", target = 20},
-                {itemID = 3391, name = "Elixir of Ogre Strength", target = 20},
-                {itemID = 8951, name = "Elixir of Defense", target = 20},
-            },
-            mail = {},
-        }
+        SuppliesRestockerDB = {supplies = {}, mail = {}}
     end
 end
 
@@ -27,11 +17,45 @@ function SuppliesRestocker.InBags(itemID)
     return C_Item.GetItemCount(itemID, false, false, false, false)
 end
 
-function SuppliesRestocker.Counts(supply)
+-- Convert old unit targets once the item's actual stack size is available.
+-- Keep a paused item paused even if the item cache is still cold.
+local function stackCount(supply, size)
+    if supply.stacks == nil then
+        if supply.target == 0 then
+            supply.stacks = 0
+        elseif size then
+            supply.stacks = math.min(SuppliesRestocker.maximumStacks, math.ceil(supply.target / size))
+        else
+            return
+        end
+        supply.target = nil
+    end
+    return supply.stacks
+end
+
+-- Save either whole stacks or an exact item count, never both.
+function SuppliesRestocker.SetTarget(supply, target, size)
+    if target % size == 0 then
+        supply.stacks, supply.customQuantity = target / size, nil
+    else
+        supply.stacks, supply.customQuantity = nil, target
+    end
+end
+
+function SuppliesRestocker.Target(supply, size)
+    if supply.customQuantity then return supply.customQuantity end
+    local stacks = stackCount(supply, size)
+    if stacks == 0 then return 0 end
+    return size and stacks * size
+end
+
+function SuppliesRestocker.Counts(supply, previewTarget)
     local carried = SuppliesRestocker.InBags(supply.itemID)
     local delivery = SuppliesRestockerDB.mail[supply.itemID]
     local pending = delivery and delivery.quantity or 0
-    return carried, pending, math.max(0, supply.target - carried - pending)
+    local size = SuppliesRestocker.StackLimit(supply.itemID)
+    local target = previewTarget or SuppliesRestocker.Target(supply, size)
+    return carried, pending, size and math.max(0, target - carried - pending) or 0
 end
 
 function SuppliesRestocker.Missing(supply)

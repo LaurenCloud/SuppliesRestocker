@@ -1,5 +1,19 @@
 # Supplies Restocker
 
+## 0.2.0
+
+- New characters start with an empty Supplies list. Existing characters keep their saved items and outstanding orders.
+- Choose up to six full stacks with a single larger **Stacks** slider. **Target** shows the item count as you drag. Zero pauses the item. New items start at one stack.
+- Click the **Target** icon to keep an exact quantity up to six stacks. The icon brightens on hover. Press **Enter** to save or **Esc** to cancel. A gold border marks a custom quantity. Drag **Stacks** to return to full stacks.
+- Legacy StockUp imports round up to the next full stack, capped at six. Stock Up still buys only the missing units.
+- The bar fills from zero to six stacks. The gold number shows stacks, and the **Target** icon shows the item count in its lower-right corner. Left-click the stack count to add a stack or right-click to remove one.
+- Supplies saves prices and available quantities for ten minutes, including stocked and paused items. The total updates as you drag and stays visible at zero.
+- Fixed missing stack counts when WoW is slow to load item data.
+- Hover over an item icon in Supplies or search results for its normal WoW tooltip.
+- Made the row controls easier to click and shortened the Stock Up footer.
+- The gold row highlight appears only while a purchase is in progress.
+- A mailbox icon marks incoming purchases. Hover for the count or right-click to correct it.
+
 ## 0.1.1
 
 - The Keep slider now reaches both ends of the track. Set it all the way left to pause an item at zero.
