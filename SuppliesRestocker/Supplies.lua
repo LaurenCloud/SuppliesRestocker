@@ -70,14 +70,15 @@ function SuppliesRestocker.Hold(order)
     SuppliesRestockerDB.mail[itemID] = {
         quantity = (previous and previous.quantity or 0) + order.quantity,
         unconfirmed = order.quantity,
+        auctionID = order.attempt.auctionID,
         carried = SuppliesRestocker.InBags(itemID),
     }
 end
 
-function SuppliesRestocker.Receipt(itemID, quantity, failed)
+function SuppliesRestocker.Receipt(itemID, quantity, failed, auctionID)
     local delivery = SuppliesRestockerDB.mail[itemID]
-    if not delivery or delivery.unconfirmed ~= quantity then return false end
-    delivery.unconfirmed = nil
+    if not delivery or delivery.unconfirmed ~= quantity or delivery.auctionID ~= auctionID then return false end
+    delivery.unconfirmed, delivery.auctionID = nil, nil
     if failed then delivery.quantity = delivery.quantity - quantity end
     if delivery.quantity <= 0 then SuppliesRestockerDB.mail[itemID] = nil end
     return true

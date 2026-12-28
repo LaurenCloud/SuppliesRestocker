@@ -1,12 +1,12 @@
 local _, SuppliesRestocker = ...
 
 -- ProfessionKit RecipeCatalog outputs for Alchemy, Cooking and First Aid
--- observed as unit-price commodities on the Alliance auction house, plus Moonberry Juice.
+-- observed as unit-price commodities on the Alliance auction house, plus Moonberry Juice and weapon oils.
 -- Only item identities are stored. The client supplies localized names and live listings.
 local catalog = {
     -- Alchemy
     2454, 2455, 2456, 2457, 2458, 2459, 3382, 3383, 3384, 3385, 3387, 3388, 3389, 3390,
-    3391, 3577, 3823, 3824, 3825, 3826, 3827, 3828, 3829, 4596, 4623, 5631, 5633, 5634,
+    3391, 3577, 3823, 3825, 3826, 3827, 3828, 4596, 4623, 5631, 5633, 5634,
     5996, 5997, 6037, 6048, 6049, 6050, 6051, 6052, 6149, 6370, 6371, 6372, 6373, 6662,
     7068, 7076, 7078, 7080, 7082, 8949, 8951, 8956, 9036, 9061, 9088, 9144, 9154, 9155,
     9172, 9179, 9187, 9197, 9206, 9210, 9224, 9233, 9264, 10592, 12190, 12360, 12803, 12808,
@@ -33,6 +33,13 @@ local catalog = {
     -- Moonberry Juice
     1645,
 }
+
+-- Shadow and Frost Oil sell as commodities. Enchanting oils sell by the bottle.
+SuppliesRestocker.weaponOils = {}
+for _, itemID in ipairs({3824, 3829, 20744, 20745, 20746, 20747, 20748, 20749, 20750}) do
+    SuppliesRestocker.weaponOils[itemID] = true
+    table.insert(catalog, itemID)
+end
 
 local names, requested = {}, {}
 

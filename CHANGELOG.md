@@ -1,5 +1,10 @@
 # Supplies Restocker
 
+## 0.3.0
+
+- Search for **Wizard Oil**, **Mana Oil** or **weapon oil** even when none are listed. For individual auctions, **Stock Up** opens **Buy** so you can check the price and charges before confirming each bottle.
+- Drag an item's icon or name to change the order **Stock Up** follows. Hold near either end of the list to scroll. Each character keeps their own order.
+
 ## 0.2.0
 
 - New characters start with an empty Supplies list. Existing characters keep their saved items and outstanding orders.

@@ -20,9 +20,13 @@ Choose four **Stacks** of five healing potions and the **Target** icon shows 20.
 
 ## Stock up at the auction house
 
-Open **Supplies** and click **Stock Up** once per item type. One click buys the displayed quantity across the cheapest available listings. The row turns gold while the purchase is in progress. Stocked and unavailable items are skipped.<br>
+Drag an item’s icon or name to move it. Hold near the top or bottom of the list to scroll. **Stock Up** follows each character’s list from top to bottom, skipping stocked and unavailable items.<br>
 &nbsp;<br>
-**Prices can change.** A purchase can go through for up to **20% above that row’s displayed cost**. Hover over Stock Up to see the exact limit. A higher quote cancels the purchase and shows you the price change. If WoW opens the regular Buy tab, review the price and confirm there yourself.<br>
+**Weapon oils.** Search for **Wizard Oil**, **Mana Oil** or **weapon oil** even when none are listed. For individual auctions, **Stock Up** opens **Buy**. Check the price and charges before you confirm each bottle. A matching receipt brings you back to **Supplies**.<br>
+&nbsp;<br>
+**Commodities.** Click **Stock Up** once per item type to buy the displayed quantity across the cheapest available listings. The row turns gold while the purchase is in progress.<br>
+&nbsp;<br>
+**Prices can change.** A commodity purchase can go through for up to **20% above that row’s displayed cost**. Hover over Stock Up to see the exact limit. A higher quote cancels the purchase and shows you the price change. If WoW opens the regular Buy tab, review the price and confirm there yourself.<br>
 &nbsp;<br>
 Hover over the **mailbox icon** to see how many are on the way. Supplies Restocker tracks its own purchases and estimates pickup from matching items added to your bags at a mailbox. A question mark means a receipt is missing. Check your mail before right-clicking the icon to reset an incorrect count.<br>
 &nbsp;<br>

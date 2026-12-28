@@ -1,6 +1,7 @@
 local addonName, SuppliesRestocker = ...
 local auctionHouse = C_AuctionHouse
 local cheapestFirst = {{sortOrder = Enum.AuctionHouseSortOrder.Price, reverseSort = false}}
+local cheapestBuyoutFirst = {{sortOrder = Enum.AuctionHouseSortOrder.Buyout, reverseSort = false}}
 local current, snapshot, totalCost
 local snapshotLifetime = 10 * 60
 local completedOrders = 0
@@ -105,6 +106,7 @@ local function showMatches(request)
     local function include(itemID, name, icon)
         if seen[itemID] or not name or name == "" then return end
         local lowerName = name:lower()
+        if SuppliesRestocker.weaponOils[itemID] then lowerName = lowerName .. " weapon oils" end
         for _, word in ipairs(request.words) do
             if not lowerName:find(word, 1, true) then return end
         end
@@ -119,7 +121,7 @@ local function showMatches(request)
         local info = auctionHouse.GetItemKeyInfo(key)
         if not info or not info.itemName or info.itemName == "" then
             loading = true
-        elseif info.isCommodity then
+        elseif info.isCommodity or SuppliesRestocker.weaponOils[key.itemID] then
             include(key.itemID, info.itemName, info.iconFileID)
         end
     end
@@ -207,6 +209,7 @@ local function priceOrder(supply, levels, missing)
     if quantity == 0 then return end
     return {
         supply = supply, missing = missing, quantity = quantity, partial = quantity < missing,
+        bottlePrice = levels[1].auctionID and levels[1].unitPrice,
         displayedCost = total, maximum = total + math.floor(total * priceTolerance / 100),
     }
 end
@@ -279,12 +282,13 @@ local function search(request)
             C_Timer.After(0.25, function()
                 if current == request and request.phase == "loading" then search(request) end
             end)
-        elseif not info.isCommodity then
+        elseif not info.isCommodity and not SuppliesRestocker.weaponOils[request.supply.itemID] then
             snapshot.listings[request.supply.itemID] = {}
             scanNext()
         else
+            request.individual = not info.isCommodity
             changePhase(request, "searching", "Checking " .. request.supply.name .. "…")
-            auctionHouse.SendSearchQuery(request.key, cheapestFirst, false)
+            auctionHouse.SendSearchQuery(request.key, request.individual and cheapestBuyoutFirst or cheapestFirst, false)
         end
     end)
 end
@@ -307,9 +311,15 @@ scanNext = function()
     SuppliesRestocker.Recalculate()
 end
 
-function SuppliesRestocker.Prepare(forceScan)
+function SuppliesRestocker.Prepare(forceScan, returningOrder)
     if SuppliesRestocker.Busy() or not SuppliesRestocker.Visible() then return end
     clearOrders()
+    if returningOrder then
+        completedOrders = returningOrder.completedOrders
+        if SuppliesRestocker.Missing(returningOrder.supply) == 0 or returningOrder.quantity >= returningOrder.attempt.quantity then
+            completedOrders = completedOrders + 1
+        end
+    end
     snapshot = {listings = {}}
     local saved = SuppliesRestockerDB.marketSnapshot
     local age = saved and saved.listings and saved.scannedAt and GetServerTime() - saved.scannedAt
@@ -327,25 +337,35 @@ end
 
 local function readOffers(request)
     local itemID = request.supply.itemID
+    local key = request.individual and request.key or itemID
+    local hasFullResults = request.individual and auctionHouse.HasFullItemSearchResults or auctionHouse.HasFullCommoditySearchResults
+    local requestMore = request.individual and auctionHouse.RequestMoreItemSearchResults or auctionHouse.RequestMoreCommoditySearchResults
+    local resultCount = request.individual and auctionHouse.GetNumItemSearchResults or auctionHouse.GetNumCommoditySearchResults
+    local resultInfo = request.individual and auctionHouse.GetItemSearchResultInfo or auctionHouse.GetCommoditySearchResultInfo
     -- Results accumulate across pages. Read the final set once, including
     -- the tiers needed if a stocked or paused item is raised later.
-    if not auctionHouse.HasFullCommoditySearchResults(itemID) then
+    if not hasFullResults(key) then
         changePhase(request, "more", "Reading more listings for " .. request.supply.name .. "…")
         whenAvailable(request, function()
             changePhase(request, "searching", SuppliesRestocker.status)
-            auctionHouse.RequestMoreCommoditySearchResults(itemID)
+            requestMore(key)
         end)
         return
     end
     local levels = {}
-    for index = 1, auctionHouse.GetNumCommoditySearchResults(itemID) do
-        local offer = auctionHouse.GetCommoditySearchResultInfo(itemID, index)
-        if not offer or offer.itemID ~= itemID then
+    for index = 1, resultCount(key) do
+        local offer = resultInfo(key, index)
+        local offeredItemID = offer and (offer.itemID or (offer.itemKey and offer.itemKey.itemID))
+        if offeredItemID ~= itemID then
             stop("Incomplete listing data. Check again.")
             return
         end
         local owned = offer.numOwnerItems or 0
-        if not offer.containsAccountItem and (not offer.containsOwnerItem or owned > 0) and offer.unitPrice > 0 then
+        if request.individual then
+            if not offer.containsAccountItem and not offer.containsOwnerItem and offer.quantity == 1 and offer.buyoutAmount and offer.buyoutAmount > 0 then
+                table.insert(levels, {auctionID = offer.auctionID, quantity = 1, unitPrice = offer.buyoutAmount})
+            end
+        elseif not offer.containsAccountItem and (not offer.containsOwnerItem or owned > 0) and offer.unitPrice > 0 then
             local available = offer.quantity - owned
             if available > 0 then
                 table.insert(levels, {quantity = available, unitPrice = offer.unitPrice})
@@ -356,12 +376,20 @@ local function readOffers(request)
     scanNext()
 end
 
--- Deduct confirmed purchases once, cheapest first. A subsequent increase
--- must not count those same units as available at the auction house again.
-local function consumeListings(itemID, quantity)
+-- Deduct the selected bottle by auction ID and commodities cheapest first.
+local function consumeListings(itemID, quantity, auctionID)
     local saved = SuppliesRestockerDB.marketSnapshot
     local levels = saved and saved.listings[itemID]
     if not levels then return end
+    if auctionID then
+        for index, listing in ipairs(levels) do
+            if listing.auctionID == auctionID then
+                table.remove(levels, index)
+                break
+            end
+        end
+        return
+    end
     while quantity > 0 and levels[1] do
         local level = levels[1]
         local taken = math.min(level.quantity, quantity)
@@ -378,8 +406,15 @@ function SuppliesRestocker.PriceWarning(order, total)
         order.supply.name, priceTolerance, coins(order.displayedCost), coins(total), coins(order.maximum))
 end
 
+function SuppliesRestocker.NextOrderIsBottle()
+    return SuppliesRestocker.Ready() and current.bottlePrice ~= nil
+end
+
 function SuppliesRestocker.PriceLimitHint()
     if not SuppliesRestocker.Ready() then return end
+    if current.bottlePrice then
+        return string.format("Review %s in Buy. Choose and confirm one bottle at a time. Check its price and remaining charges.", current.supply.name)
+    end
     return string.format("Up to %s for %d × %s (%d%% above Cost).",
         coins(current.maximum), current.quantity, current.supply.name, priceTolerance)
 end
@@ -403,7 +438,7 @@ function SuppliesRestocker.Click()
         return
     end
     local order = current
-    if not validOrder(order, order.displayedCost) then
+    if not validOrder(order, order.bottlePrice or order.displayedCost) then
         stop("Check your gold, bag quantities and combat status. Nothing purchased.")
         return
     end
@@ -412,14 +447,20 @@ function SuppliesRestocker.Click()
         whenAvailable(order, function() changePhase(order, "ready", "") end)
         return
     end
-    -- Request the displayed unit price. Check the live order total against the limit.
-    local unitPrice = AuctionHouseUtil.SanitizeAuctionHousePrice(order.displayedCost / order.quantity)
     order.attempt = {
         itemID = order.supply.itemID, name = order.supply.name, quantity = order.quantity,
-        displayedCost = order.displayedCost, maximum = order.maximum,
-        unitPrice = unitPrice, outcome = "Requesting price", events = {},
+        displayedCost = order.displayedCost, outcome = "Requesting price", events = {},
     }
     SuppliesRestockerDB.lastAttempt = order.attempt
+    order.completedOrders = completedOrders
+    if order.bottlePrice then
+        order.attempt.unitPrice = order.bottlePrice
+        SuppliesRestocker.OpenNative(order)
+        return
+    end
+    -- Request the displayed unit price. Check the live order total against the limit.
+    local unitPrice = AuctionHouseUtil.SanitizeAuctionHousePrice(order.displayedCost / order.quantity)
+    order.attempt.unitPrice, order.attempt.maximum = unitPrice, order.maximum
     if SuppliesRestocker.useNativeBuy then
         SuppliesRestocker.OpenNative(order)
         return
@@ -441,11 +482,12 @@ local function awaitReceipt(order)
     changePhase(order, "submitted", "Waiting for a receipt for " .. order.supply.name .. "…")
 end
 
-function SuppliesRestocker.NativeSubmitted(order, quantity)
+function SuppliesRestocker.NativeSubmitted(order, quantity, auctionID, buyout)
     if current or SuppliesRestocker.Visible() or not quantity or quantity < 1 then return end
     order.native = true
     order.quantity = quantity
     order.attempt.nativeQuantity = quantity
+    order.attempt.auctionID, order.attempt.buyout = auctionID, buyout
     awaitReceipt(order)
 end
 
@@ -479,7 +521,23 @@ function SuppliesRestocker.MarketEvent(event, first, second)
         end
         return
     end
-    if event == "AUCTION_HOUSE_SHOW_COMMODITY_WON_NOTIFICATION" and request and request.phase == "submitted"
+    if event == "AUCTION_HOUSE_PURCHASE_COMPLETED" then
+        for itemID, delivery in pairs(SuppliesRestockerDB.mail) do
+            if first and delivery.auctionID == first and SuppliesRestocker.Receipt(itemID, 1, false, first) then
+                consumeListings(itemID, 1, first)
+                local attempt = SuppliesRestockerDB.lastAttempt
+                if attempt and attempt.auctionID == first then attempt.outcome = "Purchased" end
+                if request and request.attempt and request.attempt.auctionID == first then
+                    current = nil
+                    SuppliesRestocker.ReturnFromNative(request)
+                end
+                SuppliesRestocker.Recalculate()
+                break
+            end
+        end
+        return
+    end
+    if event == "AUCTION_HOUSE_SHOW_COMMODITY_WON_NOTIFICATION" and request and not request.bottlePrice and request.phase == "submitted"
         and first == request.supply.name and second == request.quantity then
         event, first = "COMMODITY_PURCHASED", request.supply.itemID
     end
@@ -507,7 +565,9 @@ function SuppliesRestocker.MarketEvent(event, first, second)
     if not request then return end
     local phase = request.phase
     if phase == "submitted" then
-        if event == "COMMODITY_PURCHASE_FAILED" then
+        if request.bottlePrice then
+            if event == "AUCTION_HOUSE_SHOW_ERROR" then stop("Check auction mail before clearing the held quantity.") end
+        elseif event == "COMMODITY_PURCHASE_FAILED" then
             SuppliesRestocker.Receipt(request.supply.itemID, request.quantity, true)
             stop("Purchase failed. Check current listings again.")
         end
@@ -519,7 +579,10 @@ function SuppliesRestocker.MarketEvent(event, first, second)
         request.failed = true
         request.complete = true
         showMatches(request)
-    elseif phase == "searching" and first == request.supply.itemID
+    elseif phase == "searching" and request.individual and (event == "ITEM_SEARCH_RESULTS_UPDATED" or event == "ITEM_SEARCH_RESULTS_ADDED")
+        and first.itemID == request.key.itemID and first.itemLevel == request.key.itemLevel and first.itemSuffix == request.key.itemSuffix then
+        readOffers(request)
+    elseif phase == "searching" and not request.individual and first == request.supply.itemID
         and (event == "COMMODITY_SEARCH_RESULTS_UPDATED" or event == "COMMODITY_SEARCH_RESULTS_ADDED") then
         readOffers(request)
     elseif phase == "quoting" and event == "COMMODITY_PRICE_UPDATED" then

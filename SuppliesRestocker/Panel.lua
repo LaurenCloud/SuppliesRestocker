@@ -7,6 +7,7 @@ local countLeft, countWidth = 433, 36
 local trackLeft, trackWidth, thumbWidth = 484, 150, 18
 local targetLeft, targetWidth = 648, 70
 local supplyOffset, resultOffset = 0, 0
+local supplyDrag
 local showingResults, collecting = false, false
 local nativeOrder
 
@@ -19,6 +20,10 @@ function SuppliesRestocker.Visible()
 end
 
 local function reviewing(order)
+    if order.bottlePrice then
+        local frame = AuctionHouseFrame.ItemBuyFrame
+        return nativeOrder == order and frame:IsVisible() and frame.itemKey and frame.itemKey.itemID == order.supply.itemID
+    end
     local frame = AuctionHouseFrame.CommoditiesBuyFrame
     return nativeOrder == order and frame:IsVisible() and frame.BuyDisplay:GetItemID() == order.supply.itemID
 end
@@ -28,8 +33,9 @@ end
 function SuppliesRestocker.OpenNative(order)
     order.key = C_AuctionHouse.MakeItemKey(order.supply.itemID)
     local info = C_AuctionHouse.GetItemKeyInfo(order.key)
-    if not SuppliesRestocker.Visible() or InCombatLockdown() or not info or not info.isCommodity
-        or SuppliesRestocker.Missing(order.supply) ~= order.missing or GetMoney() < order.displayedCost then
+    local expectedCommodity = order.bottlePrice == nil
+    if not SuppliesRestocker.Visible() or InCombatLockdown() or not info or info.isCommodity ~= expectedCommodity
+        or SuppliesRestocker.Missing(order.supply) ~= order.missing or GetMoney() < (order.bottlePrice or order.displayedCost) then
         SuppliesRestocker.Close()
         SuppliesRestocker.status = "Order changed. Check your supplies again."
         SuppliesRestocker.Render()
@@ -39,6 +45,7 @@ function SuppliesRestocker.OpenNative(order)
     nativeOrder = order
     order.attempt.outcome = "Native review"
     AuctionHouseFrame:SelectBrowseResult({itemKey = order.key, minPrice = order.attempt.unitPrice})
+    if order.bottlePrice then return end
     local function prefill(remaining)
         if not reviewing(order) or order.native or InCombatLockdown() then return end
         local display = AuctionHouseFrame.CommoditiesBuyFrame.BuyDisplay
@@ -67,7 +74,11 @@ end
 
 function SuppliesRestocker.ReturnFromNative(order)
     C_Timer.After(0, function()
-        if reviewing(order) and not InCombatLockdown() then tabs:SetSelected(addonName) end
+        if reviewing(order) and not InCombatLockdown() then
+            panel.returningOrder = order
+            tabs:SetSelected(addonName)
+            panel.returningOrder = nil
+        end
     end)
 end
 
@@ -102,7 +113,7 @@ local function hideTooltip(owner)
 end
 
 local function showItemTooltip(row, owner)
-    if not row.item then return end
+    if supplyDrag or not row.item then return end
     local itemID = row.item.itemID
     local bag, slot = SuppliesRestocker.BagLocation(itemID)
     GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
@@ -113,6 +124,8 @@ local function showItemTooltip(row, owner)
     end
     if owner == row.targetSlot and row.stackSize and not SuppliesRestocker.Busy() then
         GameTooltip:AddLine("Click to set an exact quantity", 1, 0.82, 0)
+    elseif owner == row.iconHover and row.index and #SuppliesRestockerDB.supplies > 1 and not SuppliesRestocker.Busy() and not SuppliesRestocker.Checking() then
+        GameTooltip:AddLine("Drag to reorder", 1, 0.82, 0)
     end
     GameTooltip:Show()
 end
@@ -138,7 +151,7 @@ local function itemRow(kind, nameWidth, index)
     row.icon:SetSize(24, 24)
     row.icon:SetPoint("LEFT", 5, 0)
     row.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-    -- Keep search result clicks on the row even over the item icon.
+    -- Let the row receive search clicks and supply drags through the icon.
     row.iconHover = itemHover(row, 1, 32, rowHeight - 3)
     row.name = label(row, "GameFontHighlight", 36, 6, nameWidth)
     row.stackLimit = label(row, "GameFontHighlightSmall", 36, 21, nameWidth)
@@ -146,7 +159,7 @@ local function itemRow(kind, nameWidth, index)
     row.stackLimit:SetFont(font, size - 1, flags)
     row:EnableMouse(true)
     row:SetScript("OnEnter", function()
-        if row.item and row.name:IsTruncated() then
+        if not supplyDrag and row.item and row.name:IsTruncated() then
             GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
             GameTooltip:SetText(row.item.name)
             GameTooltip:Show()
@@ -163,7 +176,7 @@ local function showSupplies()
     panel.query:SetText("")
     SuppliesRestocker.results = {}
     if SuppliesRestocker.Busy() then SuppliesRestocker.Render() return end
-    SuppliesRestocker.Prepare()
+    SuppliesRestocker.Prepare(false, panel.returningOrder)
 end
 
 local function resultRow(index)
@@ -422,6 +435,7 @@ local function stackSlider(row)
         setStacks(row, mouseButton == "RightButton" and lower or slider:GetValue() + 1, false)
     end)
     stepButton:SetScript("OnEnter", function(self)
+        if supplyDrag then return end
         highlight()
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetText(row.item.customQuantity and "Left-click for the next full stack" or "Left-click to add one stack")
@@ -459,6 +473,7 @@ StaticPopupDialogs["SUPPLIES_RESTOCKER_FORGET_DELIVERY"] = {
 }
 
 local function showDelivery(button)
+    if supplyDrag then return end
     local item = button.item
     local delivery = item and SuppliesRestockerDB.mail[item.itemID]
     if not delivery then return end
@@ -474,8 +489,99 @@ local function showDelivery(button)
     GameTooltip:Show()
 end
 
+local function clampOffset(offset, count)
+    return math.max(0, math.min(offset, count - visibleRows))
+end
+
+local function dropPosition()
+    local firstRow = panel.rows[1]
+    local cursorX, cursorY = GetCursorPosition()
+    local scale = firstRow:GetEffectiveScale()
+    local left, top = firstRow:GetLeft(), firstRow:GetTop()
+    if not left or not top then return end
+    local x, y = cursorX / scale - left, top - cursorY / scale
+    if x < 0 or x > firstRow:GetWidth() or y < 0 or y >= rowHeight * visibleRows then return end
+    local direction = 0
+    if y < 14 then direction = -1 elseif y >= rowHeight * visibleRows - 14 then direction = 1 end
+    return math.min(#supplyDrag.preview, supplyOffset + math.floor(y / rowHeight) + 1), direction
+end
+
+local function cancelSupplyDrag()
+    if not supplyDrag then return end
+    supplyOffset = supplyDrag.originalOffset
+    supplyDrag = nil
+    panel:SetScript("OnUpdate", nil)
+end
+
+local function finishSupplyDrag()
+    if not supplyDrag then return end
+    local supplies = SuppliesRestockerDB.supplies
+    local destination = dropPosition()
+    local drag = supplyDrag
+    if not destination or destination == drag.origin or showingResults or SuppliesRestocker.Busy() or SuppliesRestocker.Checking()
+        or supplies[drag.origin] ~= drag.item or #supplies ~= #drag.preview then
+        cancelSupplyDrag()
+        SuppliesRestocker.Render()
+        return
+    end
+    panel:SetScript("OnUpdate", nil)
+    supplyDrag = nil
+    table.remove(supplies, drag.origin)
+    table.insert(supplies, destination, drag.item)
+    -- Keep the dropped item in view until the next purchase click.
+    panel.keepScroll = true
+    SuppliesRestocker.Recalculate()
+    panel.keepScroll = nil
+end
+
+local function updateSupplyDrag(_, elapsed)
+    if not IsMouseButtonDown("LeftButton") then finishSupplyDrag() return end
+    local drag = supplyDrag
+    local destination, direction = dropPosition()
+    if direction ~= drag.direction then
+        drag.direction, drag.scrollDelay = direction, 0.35
+    end
+    if direction and direction ~= 0 then
+        drag.scrollDelay = drag.scrollDelay - elapsed
+        if drag.scrollDelay <= 0 then
+            drag.scrollDelay = 0.18
+            supplyOffset = clampOffset(supplyOffset + direction, #drag.preview)
+            destination = dropPosition()
+        end
+    end
+    -- Preview by item identity. The eight visible rows are reused while scrolling.
+    destination = destination or drag.origin
+    if destination ~= drag.position then
+        table.remove(drag.preview, drag.position)
+        table.insert(drag.preview, destination, drag.item)
+        drag.position = destination
+        SuppliesRestocker.Render()
+    end
+end
+
+local function startSupplyDrag(row)
+    if supplyDrag or showingResults or SuppliesRestocker.Busy() or SuppliesRestocker.Checking() or draggingTarget() then return end
+    local supplies = SuppliesRestockerDB.supplies
+    local origin = supplyOffset + row.index
+    if #supplies < 2 or not row.item or supplies[origin] ~= row.item then return end
+    closeEditor()
+    panel.query:ClearFocus()
+    hideTooltip(row)
+    hideTooltip(row.iconHover)
+    local preview = {}
+    for index, item in ipairs(supplies) do preview[index] = item end
+    supplyDrag = {item = row.item, origin = origin, position = origin, originalOffset = supplyOffset, preview = preview}
+    panel:SetScript("OnUpdate", updateSupplyDrag)
+    SuppliesRestocker.Render()
+end
+
 local function supplyRow(index)
     local row = itemRow("Frame", 184, index)
+    row:RegisterForDrag("LeftButton")
+    row:SetScript("OnDragStart", startSupplyDrag)
+    row:SetScript("OnDragStop", finishSupplyDrag)
+    row.dragHighlight = stripe(row, 0, 0, 752, rowHeight - 1, 1)
+    row.dragHighlight:SetColorTexture(0.25, 0.68, 1, 0.28)
     row.highlight = stripe(row, 0, 0, 752, rowHeight - 1, 0.24)
     row.highlight:SetColorTexture(1, 0.65, 0.12, 0.22)
     row.marker = stripe(row, 0, 0, 3, rowHeight - 1, 1)
@@ -495,6 +601,7 @@ local function supplyRow(index)
     row.delivery:SetScript("OnLeave", hideTooltip)
     row.delivery:SetScript("OnHide", hideTooltip)
     row.delivery:SetScript("OnClick", function()
+        if supplyDrag then return end
         local itemID = row.item.itemID
         local delivery = SuppliesRestockerDB.mail[itemID]
         if not delivery or SuppliesRestocker.Busy() then return end
@@ -510,10 +617,6 @@ local function supplyRow(index)
     end)
     row.remove:SetHitRectInsets(-1, -4, -6, -6)
     return row
-end
-
-local function clampOffset(offset, count)
-    return math.max(0, math.min(offset, count - visibleRows))
 end
 
 local function renderItem(row, item)
@@ -539,7 +642,7 @@ local function showPriceLimit(button)
         return
     end
     GameTooltip:SetOwner(button, "ANCHOR_RIGHT")
-    GameTooltip:SetText("Stock Up price limit")
+    GameTooltip:SetText(SuppliesRestocker.NextOrderIsBottle() and "Individual auction" or "Stock Up price limit")
     GameTooltip:AddLine(hint, 1, 1, 1, true)
     GameTooltip:Show()
 end
@@ -552,7 +655,8 @@ function SuppliesRestocker.Render()
     shortcut:SetEnabled(not busy)
     if not visible then return end
     local editor = panel.targetEditor
-    local supplies = SuppliesRestockerDB.supplies
+    if supplyDrag and (busy or showingResults or SuppliesRestocker.Checking()) then cancelSupplyDrag() end
+    local supplies = supplyDrag and supplyDrag.preview or SuppliesRestockerDB.supplies
     supplyOffset = clampOffset(supplyOffset, #supplies)
     if editor.row and (busy or showingResults or editor.row.item ~= supplies[supplyOffset + editor.row.index]) then
         closeEditor()
@@ -568,7 +672,9 @@ function SuppliesRestocker.Render()
         caption = string.format("Stock Up (%d of %d)", position, total)
     end
     panel.purchase:SetText(caption)
-    local showHint = not showingResults and multiple == true
+    local nextIsBottle = SuppliesRestocker.NextOrderIsBottle()
+    panel.clickHint:SetText(nextIsBottle and "Review bottle in Buy" or "Click once per item type")
+    local showHint = not showingResults and (multiple == true or nextIsBottle == true)
     panel.clickHint:SetShown(showHint)
     panel.footer:SetHeight(footerHeight + (showHint and 12 or 0))
     panel.purchase:SetShown(not showingResults)
@@ -576,16 +682,16 @@ function SuppliesRestocker.Render()
     panel.title:SetText(showingResults and "Search results" or "My supplies")
     for _, heading in ipairs(panel.headings) do heading:SetShown(not showingResults) end
     panel.resultHeading:SetShown(showingResults)
-    panel.purchase:SetEnabled(not editor.row and not busy and not SuppliesRestocker.Checking())
+    panel.purchase:SetEnabled(not supplyDrag and not editor.row and not busy and not SuppliesRestocker.Checking())
     if GameTooltip:IsOwned(panel.purchase) then showPriceLimit(panel.purchase) end
     local message = SuppliesRestocker.status
     if not showingResults and not editor.row and message == "" then message = SuppliesRestocker.BagWarning() end
     panel.status:SetText(message)
     panel.status:SetShown(editor.row ~= nil or message ~= "")
-    panel.search:SetEnabled(not busy)
+    panel.search:SetEnabled(not supplyDrag and not busy)
     local active = SuppliesRestocker.ActiveSupply()
     -- Show the order again on click if the player scrolled away while it was ready.
-    if not editor.row and active and (active ~= panel.followedSupply or (busy and not panel.wasBusy)) then
+    if not supplyDrag and not panel.keepScroll and not editor.row and active and (active ~= panel.followedSupply or (busy and not panel.wasBusy)) then
         local position = SuppliesRestocker.Find(active.itemID)
         if position and (position <= supplyOffset or position > supplyOffset + visibleRows) and not draggingTarget() then
             supplyOffset = position - 1
@@ -612,6 +718,7 @@ function SuppliesRestocker.Render()
         renderItem(row, item)
         local selected = item ~= nil and item == active
         local purchasing = selected and busy == true
+        row.dragHighlight:SetShown(supplyDrag ~= nil and item == supplyDrag.item)
         row.highlight:SetShown(purchasing)
         row.marker:SetShown(purchasing)
         if item then
@@ -649,9 +756,9 @@ function SuppliesRestocker.Render()
             else
                 row.missing:SetText(missing > 0 and missing or "|cff70cf85–|r")
             end
-            renderStacks(row, busy)
+            renderStacks(row, busy or supplyDrag ~= nil)
             if row.previewTarget then previewRow = row end
-            row.remove:SetEnabled(not busy)
+            row.remove:SetEnabled(not supplyDrag and not busy)
         end
     end
     if editor.row then
@@ -685,7 +792,7 @@ local function createPanel()
     panel.query:SetMaxLetters(60)
     local function search()
         local text = strtrim(panel.query:GetText())
-        if SuppliesRestocker.Busy() or text == "" then return end
+        if supplyDrag or SuppliesRestocker.Busy() or text == "" then return end
         panel.query:ClearFocus()
         showingResults, resultOffset = true, 0
         SuppliesRestocker.Search(text)
@@ -748,15 +855,28 @@ local function createPanel()
         showSupplies()
     end)
     panel:SetScript("OnHide", function()
+        cancelSupplyDrag()
         closeEditor()
         SuppliesRestocker.CancelStackRequests()
         SuppliesRestocker.Close()
         SuppliesRestocker.Render()
     end)
     tabs:CreateTab(addonName, panel, "Supplies")
-    AuctionHouseFrame.CommoditiesBuyFrame:HookScript("OnHide", function() nativeOrder = nil end)
+    local function leaveNative()
+        nativeOrder = nil
+    end
+    AuctionHouseFrame.CommoditiesBuyFrame:HookScript("OnHide", leaveNative)
+    AuctionHouseFrame.ItemBuyFrame:HookScript("OnHide", leaveNative)
+    -- Only observe a confirmed buyout for the bottle selected in Blizzard's Buy tab.
+    hooksecurefunc(C_AuctionHouse, "PlaceBid", function(auctionID, amount)
+        if not nativeOrder or not nativeOrder.bottlePrice or nativeOrder.native or not reviewing(nativeOrder) then return end
+        local frame = AuctionHouseFrame.ItemBuyFrame
+        if auctionID == frame.auctionID and amount > 0 and amount == frame:GetBuyoutAmount() then
+            SuppliesRestocker.NativeSubmitted(nativeOrder, 1, auctionID, amount)
+        end
+    end)
     hooksecurefunc(C_AuctionHouse, "ConfirmCommoditiesPurchase", function(itemID, quantity)
-        if nativeOrder and not nativeOrder.native and nativeOrder.supply.itemID == itemID and reviewing(nativeOrder) then
+        if nativeOrder and not nativeOrder.bottlePrice and not nativeOrder.native and nativeOrder.supply.itemID == itemID and reviewing(nativeOrder) then
             SuppliesRestocker.NativeSubmitted(nativeOrder, quantity)
         end
     end)
@@ -767,6 +887,7 @@ for _, event in ipairs({
     "PLAYER_LOGIN", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "BAG_UPDATE_DELAYED", "ITEM_DATA_LOAD_RESULT", "MAIL_SHOW", "MAIL_CLOSED",
     "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", "AUCTION_HOUSE_BROWSE_RESULTS_ADDED", "AUCTION_HOUSE_BROWSE_FAILURE",
     "COMMODITY_SEARCH_RESULTS_UPDATED", "COMMODITY_SEARCH_RESULTS_ADDED", "COMMODITY_PRICE_UPDATED",
+    "ITEM_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_ADDED", "AUCTION_HOUSE_PURCHASE_COMPLETED",
     "COMMODITY_PRICE_UNAVAILABLE", "COMMODITY_PURCHASE_FAILED", "COMMODITY_PURCHASED",
     "AUCTION_HOUSE_SHOW_COMMODITY_WON_NOTIFICATION", "COMMODITY_PURCHASE_SUCCEEDED",
     "AUCTION_HOUSE_THROTTLED_MESSAGE_SENT", "AUCTION_HOUSE_THROTTLED_MESSAGE_QUEUED",
